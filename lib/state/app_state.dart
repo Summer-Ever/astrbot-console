@@ -219,9 +219,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// 保存主/备链接，并按当前可达性决定是否切换线路。
-  /// 备用链接仅支持 IPv4。
-  /// 仅当对方明确响应但「不是 AstrBot」时才拒绝（多半是填错服务）；
-  /// 单纯连不上（如在外网连内网地址）允许保存，由探测/切换逻辑后续处理。
+  /// 备用链接仅支持 IPv4；不做“是否 AstrBot”的连通性校验，填什么存什么。
   Future<String?> updateLinks({
     required String primary,
     required String backup,
@@ -237,19 +235,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (normalizedPrimary == normalizedBackup) {
       return '备用链接不能与主链接相同';
-    }
-
-    final primaryProbe =
-        await api.probeDetail(normalizedPrimary, timeout: primaryTimeout);
-    if (primaryProbe == ProbeResult.notAstrBot) {
-      return '主链接响应了但不是 AstrBot 服务，请检查地址（例如是否误填了网关域名）';
-    }
-    if (normalizedBackup.isNotEmpty) {
-      final backupProbe =
-          await api.probeDetail(normalizedBackup, timeout: backupTimeout);
-      if (backupProbe == ProbeResult.notAstrBot) {
-        return '备用链接响应了但不是 AstrBot 服务，请检查地址（例如是否误填了网关域名）';
-      }
     }
 
     primaryUrl = normalizedPrimary;
