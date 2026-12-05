@@ -219,8 +219,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// 保存主/备链接，并按当前可达性决定是否切换线路。
-  /// 备用链接仅支持 IPv4；且每个地址都会校验确实是 AstrBot，
-  /// 防止把同域其它服务（如 Magpie 网关）误当服务器。
+  /// 备用链接仅支持 IPv4。
+  /// 仅当对方明确响应但「不是 AstrBot」时才拒绝（多半是填错服务）；
+  /// 单纯连不上（如在外网连内网地址）允许保存，由探测/切换逻辑后续处理。
   Future<String?> updateLinks({
     required String primary,
     required String backup,
@@ -238,16 +239,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return '备用链接不能与主链接相同';
     }
 
-    final primaryOk =
-        await api.probe(normalizedPrimary, timeout: primaryTimeout);
-    if (!primaryOk) {
-      return '主链接不可用：该地址没有返回 AstrBot 服务，请检查地址';
+    final primaryProbe =
+        await api.probeDetail(normalizedPrimary, timeout: primaryTimeout);
+    if (primaryProbe == ProbeResult.notAstrBot) {
+      return '主链接响应了但不是 AstrBot 服务，请检查地址（例如是否误填了网关域名）';
     }
     if (normalizedBackup.isNotEmpty) {
-      final backupOk =
-          await api.probe(normalizedBackup, timeout: backupTimeout);
-      if (!backupOk) {
-        return '备用链接不可用：该地址没有返回 AstrBot 服务，请检查是否为 AstrBot 的对外域名';
+      final backupProbe =
+          await api.probeDetail(normalizedBackup, timeout: backupTimeout);
+      if (backupProbe == ProbeResult.notAstrBot) {
+        return '备用链接响应了但不是 AstrBot 服务，请检查地址（例如是否误填了网关域名）';
       }
     }
 

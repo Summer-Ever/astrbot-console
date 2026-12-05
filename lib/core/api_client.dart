@@ -20,6 +20,9 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// 探测结果：确认是 AstrBot / 响应了但不是 AstrBot / 连不上。
+enum ProbeResult { ok, notAstrBot, unreachable }
+
 class AuthExpiredException extends ApiException {
   AuthExpiredException([super.message = '登录已失效，请重新登录'])
       : super(statusCode: 401);
@@ -277,22 +280,45 @@ class AstrBotApi {
   /// 必须确认对方确实是 AstrBot（返回 status=ok 且带 setup_required 字段），
   /// 否则像 Magpie 网关这类同域服务返回 401 也会被误判为“可用”。
   Future<bool> probe(String baseUrl,
+          {Duration timeout = const Duration(seconds: 3)}) async =>
+      (await probeDetail(baseUrl, timeout: timeout)) == ProbeResult.ok;
+
+  /// 带原因的健康探测：区分「可达且是 AstrBot」「响应了但不是 AstrBot」
+  /// 「连不上」三种情况，便于保存链接时给出准确提示。
+  Future<ProbeResult> probeDetail(String baseUrl,
       {Duration timeout = const Duration(seconds: 3)}) async {
     final normalized = normalizeBaseUrl(baseUrl);
-    if (normalized.isEmpty) return false;
+    if (normalized.isEmpty) return ProbeResult.unreachable;
     try {
       final response = await _client
           .get(Uri.parse('$normalized/api/v1/auth/setup-status'),
               headers: const {'Accept': 'application/json'})
           .timeout(timeout);
-      if (response.statusCode != 200) return false;
-      final body = jsonDecode(utf8.decode(response.bodyBytes));
-      if (body is! Map) return false;
-      if (body['status'] != 'ok') return false;
-      final data = body['data'];
-      return data is Map && data.containsKey('setup_required');
+      final text = utf8.decode(response.bodyBytes);
+      Map<String, dynamic>? body;
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic>) body = decoded;
+      } catch (_) {
+        // 非 JSON，稍后按不可达处理
+      }
+      final isAstrBot = body != null &&
+          body['status'] == 'ok' &&
+          body['data'] is Map &&
+          (body['data'] as Map).containsKey('setup_required');
+      if (response.statusCode == 200 && isAstrBot) return ProbeResult.ok;
+      // 响应是 JSON 但不是 AstrBot 结构（如网关的 error 体）→ 填错了地址
+      if (body != null &&
+          !body.containsKey('status') &&
+          !body.containsKey('data')) {
+        return ProbeResult.notAstrBot;
+      }
+      if (response.statusCode >= 400 && response.statusCode < 500) {
+        return ProbeResult.notAstrBot;
+      }
+      return ProbeResult.unreachable;
     } catch (_) {
-      return false;
+      return ProbeResult.unreachable;
     }
   }
 

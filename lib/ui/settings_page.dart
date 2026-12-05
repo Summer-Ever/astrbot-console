@@ -72,7 +72,7 @@ class SettingsPage extends StatelessWidget {
                 const _Tile(
                   icon: Icons.info_outline_rounded,
                   title: 'AstrBot 控制台',
-                  subtitle: 'v1.0.8 · 基于 AstrBot v4 /api/v1',
+                  subtitle: 'v1.0.9 · 基于 AstrBot v4 /api/v1',
                 ),
                 Divider(
                   height: 1,

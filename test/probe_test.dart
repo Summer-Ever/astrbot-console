@@ -66,4 +66,35 @@ void main() {
       expect(called, isFalse);
     });
   });
+
+  group('probeDetail', () {
+    test('ok for a real AstrBot payload', () async {
+      final api = apiWith((req) async => http.Response(
+            jsonEncode({
+              'status': 'ok',
+              'data': {'setup_required': false},
+            }),
+            200,
+          ));
+      expect(await api.probeDetail('https://astrbot.ai77.top'),
+          ProbeResult.ok);
+    });
+
+    test('notAstrBot for a gateway 401 error body', () async {
+      final api = apiWith((req) async => http.Response(
+            jsonEncode({
+              'error': {'message': 'no API key was sent', 'type': 'x'},
+            }),
+            401,
+          ));
+      expect(await api.probeDetail('https://magpie.ai77.top'),
+          ProbeResult.notAstrBot);
+    });
+
+    test('unreachable when the connection fails', () async {
+      final api = apiWith((req) async => throw Exception('connection refused'));
+      expect(await api.probeDetail('http://192.168.1.8:6185'),
+          ProbeResult.unreachable);
+    });
+  });
 }
