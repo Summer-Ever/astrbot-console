@@ -27,10 +27,11 @@ class LogsState extends ChangeNotifier {
 
   bool _running = false;
   String? _lastEventId;
-  Future<void>? _loop;
   StreamSubscription<Map<String, dynamic>>? _subscription;
   Completer<void>? _streamDone;
   bool _gotEvent = false;
+
+  bool get isRunning => _running;
 
   List<LogEntry> get filtered {
     return _entries.where((e) => e.matches(query, levelFilter)).toList();
@@ -42,7 +43,8 @@ class LogsState extends ChangeNotifier {
     if (_running) return;
     _running = true;
     await loadHistory();
-    _loop ??= _connectLoop();
+    if (!_running) return;
+    unawaited(_connectLoop());
   }
 
   Future<void> stop() async {
@@ -51,7 +53,6 @@ class LogsState extends ChangeNotifier {
     if (done != null && !done.isCompleted) done.complete();
     await _subscription?.cancel();
     _subscription = null;
-    _loop = null;
     liveStatus = 'idle';
     notifyListeners();
   }

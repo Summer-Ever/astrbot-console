@@ -16,33 +16,58 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final AppState _app;
   late final PluginsState _plugins;
   late final LogsState _logs;
   int _index = 0;
+  bool _foreground = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _app = context.read<AppState>();
     _plugins = PluginsState(_app.api);
     _logs = LogsState(_app.api, onAuthExpired: _app.handleAuthExpired);
     _app.onActiveUrlChanged = _onActiveUrlChanged;
     _loadPlugins();
-    _logs.start();
+  }
+
+  /// 只有日志页可见且 App 在前台时才保持 SSE，避免后台空转重连。
+  void _syncLogs() {
+    final shouldRun = _index == 1 && _foreground && _app.isConnected;
+    if (shouldRun) {
+      _logs.start();
+    } else {
+      _logs.stop();
+    }
+  }
+
+  void _onTabSelected(int value) {
+    setState(() => _index = value);
+    _syncLogs();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _syncLogs();
   }
 
   /// 线路切换后，SSE 仍连着旧地址，需要先停旧流再启动新流。
   void _onActiveUrlChanged() {
     _restartLogs();
+    _loadPlugins();
   }
 
   Future<void> _restartLogs() async {
+    if (!_logs.isRunning) return;
     await _logs.stop();
     if (!mounted) return;
-    await _logs.start();
-    if (mounted) await _loadPlugins();
+    if (_index == 1 && _foreground && _app.isConnected) {
+      await _logs.start();
+    }
   }
 
   Future<void> _loadPlugins() async {
@@ -50,7 +75,7 @@ class _HomePageState extends State<HomePage> {
       await _plugins.load();
     } on AuthExpiredException {
       if (!mounted) return;
-      context.read<AppState>().handleAuthExpired();
+      _app.handleAuthExpired();
     } on ApiException {
       // 错误已保存在 state，由页面展示
     }
@@ -58,7 +83,8 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    context.read<AppState>().onActiveUrlChanged = null;
+    WidgetsBinding.instance.removeObserver(this);
+    _app.onActiveUrlChanged = null;
     _logs.stop();
     _logs.dispose();
     _plugins.dispose();
@@ -79,7 +105,7 @@ class _HomePageState extends State<HomePage> {
         ),
         bottomNavigationBar: _BottomBar(
           index: _index,
-          onSelected: (value) => setState(() => _index = value),
+          onSelected: _onTabSelected,
         ),
       ),
     );

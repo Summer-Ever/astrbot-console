@@ -62,7 +62,7 @@ class SettingsPage extends StatelessWidget {
                 const _Tile(
                   icon: Icons.info_outline_rounded,
                   title: 'AstrBot 控制台',
-                  subtitle: 'v1.0.5 · 基于 AstrBot v4 /api/v1',
+                  subtitle: 'v1.0.6 · 基于 AstrBot v4 /api/v1',
                 ),
                 Divider(
                   height: 1,
@@ -340,7 +340,9 @@ class _ProfileCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  usingBackup ? '备用' : '主线路',
+                  app.activeScope.isEmpty
+                      ? '在线'
+                      : '${app.activeScope} · ${usingBackup ? '备用' : '主线路'}',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 11,
@@ -427,6 +429,7 @@ class _LinkRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final empty = url.isEmpty;
+    final scope = AppState.linkScope(url);
     final dotColor = reachable == null
         ? scheme.outline
         : reachable!
@@ -448,23 +451,13 @@ class _LinkRow extends StatelessWidget {
           Text(label,
               style:
                   const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5)),
+          if (scope.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            _MiniTag(text: scope, color: scheme.onSurfaceVariant),
+          ],
           if (active) ...[
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                '使用中',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.primary,
-                ),
-              ),
-            ),
+            const SizedBox(width: 6),
+            _MiniTag(text: '使用中', color: scheme.primary),
           ],
         ],
       ),
@@ -576,6 +569,32 @@ class _ProbeCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MiniTag extends StatelessWidget {
+  const _MiniTag({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
       ),
     );
   }

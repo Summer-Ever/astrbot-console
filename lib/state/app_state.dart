@@ -44,6 +44,35 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// 当前实际使用的地址，供界面展示。
   String get serverUrl => activeUrl.isNotEmpty ? activeUrl : primaryUrl;
 
+  /// 按主机地址判断当前连接走的是内网还是外网。
+  String get activeScope => linkScope(serverUrl);
+
+  /// 私有网段 / localhost / .local 视为内网，其余视为外网。
+  static String linkScope(String url) {
+    final value = url.trim();
+    if (value.isEmpty) return '';
+    final parsed =
+        Uri.tryParse(value.contains('://') ? value : 'http://$value');
+    final host = parsed?.host ?? '';
+    if (host.isEmpty) return '';
+    if (host == 'localhost' || host.endsWith('.local')) return '内网';
+    final parts = host.split('.');
+    if (parts.length == 4) {
+      final octets = parts.map(int.tryParse).toList();
+      if (octets.every((e) => e != null && e >= 0 && e <= 255)) {
+        final a = octets[0]!;
+        final b = octets[1]!;
+        final isPrivate = a == 10 ||
+            a == 127 ||
+            (a == 192 && b == 168) ||
+            (a == 172 && b >= 16 && b <= 31) ||
+            (a == 169 && b == 254);
+        if (isPrivate) return '内网';
+      }
+    }
+    return '外网';
+  }
+
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     status = ConnectionStatus.checking;

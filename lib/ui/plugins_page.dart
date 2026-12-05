@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../core/models.dart';
 import '../core/theme.dart';
+import '../state/app_state.dart';
 import '../state/plugins_state.dart';
 import 'plugin_settings_page.dart';
 import 'widgets/brand.dart';
@@ -41,6 +42,7 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<PluginsState>();
+    final app = context.watch<AppState>();
     final plugins = state.plugins;
     final scheme = Theme.of(context).colorScheme;
 
@@ -66,6 +68,8 @@ class _PluginsPageState extends State<PluginsPage> {
               total: state.plugins.isEmpty ? 0 : state.plugins.length,
               enabled: state.enabledCount,
               loading: state.loading,
+              scope: app.activeScope,
+              backup: app.linkMode == LinkMode.backup,
             ),
           ),
           Padding(
@@ -149,11 +153,15 @@ class _StatsCard extends StatelessWidget {
     required this.total,
     required this.enabled,
     required this.loading,
+    required this.scope,
+    required this.backup,
   });
 
   final int total;
   final int enabled;
   final bool loading;
+  final String scope;
+  final bool backup;
 
   @override
   Widget build(BuildContext context) {
@@ -196,13 +204,55 @@ class _StatsCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  loading ? '正在同步插件…' : '插件总览',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.85),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        loading ? '正在同步插件…' : '插件总览',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (scope.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.22)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              scope == '内网'
+                                  ? Icons.lan_outlined
+                                  : Icons.public_rounded,
+                              size: 11,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              scope,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Row(
