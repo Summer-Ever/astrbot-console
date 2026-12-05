@@ -6,10 +6,13 @@ import 'package:http/http.dart' as http;
 import 'http_client.dart' as http_factory;
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.notAstrBot = false});
 
   final String message;
   final int? statusCode;
+
+  /// 响应看起来不是 AstrBot（例如同域网关），应视为线路不可用而非业务错误。
+  final bool notAstrBot;
 
   bool get isUnauthorized => statusCode == 401 || statusCode == 403;
 
@@ -123,11 +126,23 @@ class AstrBotApi {
     }
     final status = body['status'];
     if (response.statusCode >= 400 || status == 'error') {
-      final message = (body['message'] ?? '请求失败').toString();
-      if (response.statusCode == 401) {
+      // 只有 AstrBot 自身的错误响应才算登录失效；同域其它服务（如网关）的 401
+      // 不应触发登出，按普通业务错误处理，交给线路切换逻辑。
+      final isAstrBotError = body.containsKey('status') || body.containsKey('data');
+      final message = (body['message'] ??
+              (body['error'] is Map
+                  ? (body['error'] as Map)['message']
+                  : null) ??
+              '请求失败')
+          .toString();
+      if (response.statusCode == 401 && isAstrBotError) {
         throw AuthExpiredException(message);
       }
-      throw ApiException(message, statusCode: response.statusCode);
+      throw ApiException(
+        message,
+        statusCode: response.statusCode,
+        notAstrBot: !isAstrBotError,
+      );
     }
     final data = body['data'];
     final message = body['message'];
@@ -149,42 +164,42 @@ class AstrBotApi {
     }
   }
 
-  Future<Map<String, dynamic>> _get(String path,
-      [Map<String, String>? query, Duration? timeout]) async {
-    Future<http.Response> attempt() => _client
-        .get(_uri(path, query), headers: _headers)
-        .timeout(timeout ?? _timeout);
+  /// 统一执行一次请求，失败时按需切换线路并重试一次。
+  /// - 超时/传输异常：切换线路后重试
+  /// - 非 AstrBot 响应（notAstrBot）：视为线路错误，切换后重试
+  /// - 其它业务错误 / 登录失效：直接抛出，不重试
+  Future<Map<String, dynamic>> _run(
+      Future<http.Response> Function() attempt) async {
+    Future<Map<String, dynamic>> once() async {
+      try {
+        return _decode(await attempt());
+      } on TimeoutException {
+        throw ApiException('连接超时，请检查地址与网络');
+      } on ApiException {
+        rethrow;
+      } catch (e) {
+        throw ApiException('无法连接服务器：$e');
+      }
+    }
+
     try {
-      return _decode(await attempt());
+      return await once();
     } on AuthExpiredException {
       rethrow;
-    } on ApiException {
-      rethrow;
-    } on TimeoutException {
-      if (await _tryFailover()) {
-        try {
-          return _decode(await attempt());
-        } on TimeoutException {
-          throw ApiException('连接超时，请检查地址与网络');
-        } catch (e) {
-          if (e is ApiException) rethrow;
-          throw ApiException('无法连接服务器：$e');
-        }
-      }
-      throw ApiException('连接超时，请检查地址与网络');
-    } catch (e) {
-      if (await _tryFailover()) {
-        try {
-          return _decode(await attempt());
-        } on TimeoutException {
-          throw ApiException('连接超时，请检查地址与网络');
-        } catch (e2) {
-          if (e2 is ApiException) rethrow;
-          throw ApiException('无法连接服务器：$e2');
-        }
-      }
-      throw ApiException('无法连接服务器：$e');
+    } on ApiException catch (e) {
+      final recoverable = e.notAstrBot ||
+          e.statusCode == null; // 无状态码通常来自传输层包装
+      if (!recoverable) rethrow;
+      if (!await _tryFailover()) rethrow;
+      return once();
     }
+  }
+
+  Future<Map<String, dynamic>> _get(String path,
+      [Map<String, String>? query, Duration? timeout]) {
+    return _run(() => _client
+        .get(_uri(path, query), headers: _headers)
+        .timeout(timeout ?? _timeout));
   }
 
   Future<Map<String, dynamic>> _send(
@@ -193,47 +208,15 @@ class AstrBotApi {
     Object? body,
     Map<String, String>? query,
     Duration? timeout,
-  }) async {
-    Future<http.Response> attempt() async {
+  }) {
+    return _run(() async {
       final request = http.Request(method, _uri(path, query))
         ..headers.addAll(_headers);
       if (body != null) request.body = jsonEncode(body);
       final streamed =
           await _client.send(request).timeout(timeout ?? _timeout);
       return http.Response.fromStream(streamed);
-    }
-
-    try {
-      return _decode(await attempt());
-    } on AuthExpiredException {
-      rethrow;
-    } on ApiException {
-      rethrow;
-    } on TimeoutException {
-      if (await _tryFailover()) {
-        try {
-          return _decode(await attempt());
-        } on TimeoutException {
-          throw ApiException('连接超时，请检查地址与网络');
-        } catch (e) {
-          if (e is ApiException) rethrow;
-          throw ApiException('无法连接服务器：$e');
-        }
-      }
-      throw ApiException('连接超时，请检查地址与网络');
-    } catch (e) {
-      if (await _tryFailover()) {
-        try {
-          return _decode(await attempt());
-        } on TimeoutException {
-          throw ApiException('连接超时，请检查地址与网络');
-        } catch (e2) {
-          if (e2 is ApiException) rethrow;
-          throw ApiException('无法连接服务器：$e2');
-        }
-      }
-      throw ApiException('无法连接服务器：$e');
-    }
+    });
   }
 
   Future<String> login({
@@ -290,8 +273,9 @@ class AstrBotApi {
     return (data['message'] ?? '保存成功').toString();
   }
 
-  /// 轻量健康探测：访问未鉴权的 setup-status，只关心能否收到 HTTP 响应。
-  /// 使用独立的短超时，避免与业务请求共用 15s 造成探测卡顿。
+  /// 轻量健康探测：访问未鉴权的 setup-status。
+  /// 必须确认对方确实是 AstrBot（返回 status=ok 且带 setup_required 字段），
+  /// 否则像 Magpie 网关这类同域服务返回 401 也会被误判为“可用”。
   Future<bool> probe(String baseUrl,
       {Duration timeout = const Duration(seconds: 3)}) async {
     final normalized = normalizeBaseUrl(baseUrl);
@@ -301,7 +285,12 @@ class AstrBotApi {
           .get(Uri.parse('$normalized/api/v1/auth/setup-status'),
               headers: const {'Accept': 'application/json'})
           .timeout(timeout);
-      return response.statusCode < 500;
+      if (response.statusCode != 200) return false;
+      final body = jsonDecode(utf8.decode(response.bodyBytes));
+      if (body is! Map) return false;
+      if (body['status'] != 'ok') return false;
+      final data = body['data'];
+      return data is Map && data.containsKey('setup_required');
     } catch (_) {
       return false;
     }

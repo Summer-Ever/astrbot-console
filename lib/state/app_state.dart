@@ -219,19 +219,40 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// 保存主/备链接，并按当前可达性决定是否切换线路。
-  /// 备用链接仅支持 IPv4，IPv6 字面量会被拒绝并返回错误提示。
+  /// 备用链接仅支持 IPv4；且每个地址都会校验确实是 AstrBot，
+  /// 防止把同域其它服务（如 Magpie 网关）误当服务器。
   Future<String?> updateLinks({
     required String primary,
     required String backup,
   }) async {
     final normalizedPrimary = AstrBotApi.normalizeBaseUrl(primary);
     final normalizedBackup = AstrBotApi.normalizeBaseUrl(backup);
+    if (normalizedPrimary.isEmpty) {
+      return '请填写主链接地址';
+    }
     if (normalizedBackup.isNotEmpty &&
         AstrBotApi.isIPv6Literal(normalizedBackup)) {
       return '备用链接仅支持 IPv4，请填写 IPv4 地址或域名';
     }
+    if (normalizedPrimary == normalizedBackup) {
+      return '备用链接不能与主链接相同';
+    }
+
+    final primaryOk =
+        await api.probe(normalizedPrimary, timeout: primaryTimeout);
+    if (!primaryOk) {
+      return '主链接不可用：该地址没有返回 AstrBot 服务，请检查地址';
+    }
+    if (normalizedBackup.isNotEmpty) {
+      final backupOk =
+          await api.probe(normalizedBackup, timeout: backupTimeout);
+      if (!backupOk) {
+        return '备用链接不可用：该地址没有返回 AstrBot 服务，请检查是否为 AstrBot 的对外域名';
+      }
+    }
+
     primaryUrl = normalizedPrimary;
-    backupUrl = normalizedBackup == normalizedPrimary ? '' : normalizedBackup;
+    backupUrl = normalizedBackup;
     await storage.saveLinks(primaryUrl: primaryUrl, backupUrl: backupUrl);
     notifyListeners();
     await checkLinks();
@@ -303,29 +324,46 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// 请求传输失败后的立即恢复：找到可用线路并切换，返回是否可重试。
-  /// 仅在已连接且有备用线路时启用，避免登录/初始化阶段递归。
+  /// 当前线路刚失败，优先探测另一条线，避免白等一次超时。
   Future<bool> _recoverForRetry() async {
     if (!isConnected || backupUrl.isEmpty) return false;
     if (probing) return false;
     probing = true;
     notifyListeners();
     try {
-      final primaryUp = await api.probe(primaryUrl, timeout: primaryTimeout);
-      primaryReachable = primaryUp;
+      final onBackup = linkMode == LinkMode.backup;
+      final firstUrl = onBackup ? primaryUrl : backupUrl;
+      final firstMode = onBackup ? LinkMode.primary : LinkMode.backup;
+      final firstUp = await api.probe(
+        firstUrl,
+        timeout: firstMode == LinkMode.primary ? primaryTimeout : backupTimeout,
+      );
       lastProbeAt = DateTime.now();
-      if (primaryUp) {
-        if (activeUrl != primaryUrl) {
-          await _switchTo(primaryUrl, LinkMode.primary);
+      if (firstUp) {
+        if (onBackup) {
+          primaryReachable = true;
+        } else {
+          backupReachable = true;
         }
+        await _switchTo(firstUrl, firstMode);
         return true;
       }
-      final backupUp = await api.probe(backupUrl, timeout: backupTimeout);
-      backupReachable = backupUp;
+      final secondUrl = onBackup ? backupUrl : primaryUrl;
+      final secondMode = onBackup ? LinkMode.backup : LinkMode.primary;
+      final secondUp = await api.probe(
+        secondUrl,
+        timeout: secondMode == LinkMode.primary ? primaryTimeout : backupTimeout,
+      );
       lastProbeAt = DateTime.now();
-      if (backupUp) {
-        if (activeUrl != backupUrl) {
-          await _switchTo(backupUrl, LinkMode.backup);
-        }
+      if (onBackup) {
+        primaryReachable = false;
+        backupReachable = secondUp;
+      } else {
+        backupReachable = false;
+        primaryReachable = secondUp;
+      }
+      if (secondUp) {
+        await _switchTo(secondUrl, secondMode);
         return true;
       }
       return false;
