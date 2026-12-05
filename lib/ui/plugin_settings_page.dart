@@ -125,12 +125,30 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
       appBar: AppBar(
         title: Text(widget.plugin.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          TextButton(
-            onPressed: _saving || _loading ? null : _save,
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
             child: _saving
-                ? const SizedBox(
-                    width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('保存'),
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Center(
+                      child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                    ),
+                  )
+                : FilledButton(
+                    onPressed: _loading ? null : _save,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(72, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                      textStyle: const TextStyle(
+                          fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                    child: const Text('保存'),
+                  ),
           ),
         ],
       ),
@@ -153,14 +171,17 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
     }
     final entries = _schemaItems.entries.toList();
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       itemCount: entries.length,
       itemBuilder: (context, index) {
         final entry = entries[index];
         final schema = entry.value is Map
             ? (entry.value as Map).cast<String, dynamic>()
             : <String, dynamic>{};
-        return _buildField(entry.key, schema);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _FieldCard(child: _buildField(entry.key, schema)),
+        );
       },
     );
   }
@@ -174,8 +195,17 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
     switch (type) {
       case 'bool':
         return SwitchListTile(
-          title: Text(description),
-          subtitle: hint == null ? null : Text(hint),
+          contentPadding: const EdgeInsets.fromLTRB(16, 2, 10, 2),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(
+            description,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          subtitle: hint == null
+              ? null
+              : Text(hint,
+                  style: const TextStyle(fontSize: 12, height: 1.45)),
           value: value == true,
           onChanged: (v) => setState(() => _config![key] = v),
         );
@@ -187,7 +217,7 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
           final current = value?.toString() ?? '';
           final selected = values.contains(current) ? current : values.first;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: DropdownButtonFormField<String>(
               initialValue: selected,
               isExpanded: true,
@@ -214,7 +244,7 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
         }
         final controller = _controllers[key];
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: TextField(
             controller: controller,
             obscureText: _isSensitive(key, schema),
@@ -230,7 +260,7 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
           text: value?.toString() ?? '',
         );
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: TextField(
             controller: controller,
             maxLines: 5,
@@ -246,7 +276,7 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
         final controller = _controllers[key] ??=
             TextEditingController(text: value?.toString() ?? '');
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           child: TextField(
             controller: controller,
             keyboardType: TextInputType.numberWithOptions(
@@ -260,7 +290,11 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
         );
       case 'list':
         return ListTile(
-          title: Text(description),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(description,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           subtitle: Text(
             _listPreview(value),
             maxLines: 2,
@@ -271,7 +305,11 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
         );
       case 'file':
         return ListTile(
-          title: Text(description),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(description,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           subtitle: Text(
             '${value ?? '（未设置）'}\n文件类配置请在 WebUI 中上传',
             maxLines: 2,
@@ -281,7 +319,11 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
         );
       default:
         return ListTile(
-          title: Text(description),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(description,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           subtitle: Text(
             _jsonPreview(value),
             maxLines: 2,
@@ -363,5 +405,25 @@ class _PluginSettingsPageState extends State<PluginSettingsPage> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('格式错误：$e')));
     }
+  }
+}
+
+
+class _FieldCard extends StatelessWidget {
+  const _FieldCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+      ),
+      child: child,
+    );
   }
 }

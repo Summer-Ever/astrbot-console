@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'core/theme.dart';
 import 'state/app_state.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
@@ -23,28 +24,11 @@ class AstrBotConsoleApp extends StatelessWidget {
             title: 'AstrBot 控制台',
             debugShowCheckedModeBanner: false,
             themeMode: app.themeMode,
-            theme: _theme(Brightness.light),
-            darkTheme: _theme(Brightness.dark),
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
             home: const _Root(),
           );
         },
-      ),
-    );
-  }
-
-  ThemeData _theme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF3B82F6),
-      brightness: brightness,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      visualDensity: VisualDensity.standard,
-      snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-      listTileTheme: const ListTileThemeData(
-        minVerticalPadding: 10,
-        contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       ),
     );
   }

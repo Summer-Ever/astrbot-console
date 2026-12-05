@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/models.dart';
+import '../core/theme.dart';
 import '../state/plugins_state.dart';
 import 'plugin_settings_page.dart';
+import 'widgets/brand.dart';
 
 class PluginsPage extends StatefulWidget {
   const PluginsPage({super.key});
@@ -40,39 +42,50 @@ class _PluginsPageState extends State<PluginsPage> {
   Widget build(BuildContext context) {
     final state = context.watch<PluginsState>();
     final plugins = state.plugins;
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('插件'),
         actions: [
-          IconButton(
-            tooltip: '刷新',
-            onPressed: state.loading ? null : _refresh,
-            icon: const Icon(Icons.refresh),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: SoftIconButton(
+              icon: Icons.refresh_rounded,
+              tooltip: '刷新',
+              onPressed: state.loading ? null : _refresh,
+            ),
           ),
         ],
       ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+            child: _StatsCard(
+              total: state.plugins.isEmpty ? 0 : state.plugins.length,
+              enabled: state.enabledCount,
+              loading: state.loading,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
             child: TextField(
               controller: _search,
               onChanged: state.setQuery,
               decoration: InputDecoration(
                 isDense: true,
                 hintText: '搜索插件名称或描述',
-                prefixIcon: const Icon(Icons.search),
+                prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: state.query.isEmpty
                     ? null
                     : IconButton(
-                        icon: const Icon(Icons.clear),
+                        icon: const Icon(Icons.close_rounded),
                         onPressed: () {
                           _search.clear();
                           state.setQuery('');
                         },
                       ),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
               ),
             ),
           ),
@@ -82,15 +95,15 @@ class _PluginsPageState extends State<PluginsPage> {
               children: [
                 Text(
                   '共 ${state.plugins.length} 个 · 已启用 ${state.enabledCount}',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w500,
+                      ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
           Expanded(
             child: state.loading && plugins.isEmpty
                 ? const Center(child: CircularProgressIndicator())
@@ -100,28 +113,28 @@ class _PluginsPageState extends State<PluginsPage> {
                         ? ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
                             children: [
-                              SizedBox(height: MediaQuery.of(context).size.height * 0.25),
+                              SizedBox(
+                                  height:
+                                      MediaQuery.of(context).size.height * 0.2),
                               Icon(Icons.extension_off_outlined,
-                                  size: 48,
-                                  color: Theme.of(context).colorScheme.outline),
+                                  size: 44, color: scheme.outline),
                               const SizedBox(height: 12),
                               Center(
                                 child: Text(
                                   state.error ?? '没有匹配的插件',
-                                  style: TextStyle(
-                                      color: Theme.of(context).colorScheme.outline),
+                                  style: TextStyle(color: scheme.outline),
                                 ),
                               ),
                             ],
                           )
-                        : ListView.separated(
+                        : ListView.builder(
                             physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.only(bottom: 16),
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
                             itemCount: plugins.length,
-                            separatorBuilder: (_, _) =>
-                                const Divider(height: 1, indent: 72),
-                            itemBuilder: (context, index) =>
-                                _PluginTile(plugin: plugins[index]),
+                            itemBuilder: (context, index) => Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _PluginCard(plugin: plugins[index]),
+                            ),
                           ),
                   ),
           ),
@@ -131,8 +144,131 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 }
 
-class _PluginTile extends StatelessWidget {
-  const _PluginTile({required this.plugin});
+class _StatsCard extends StatelessWidget {
+  const _StatsCard({
+    required this.total,
+    required this.enabled,
+    required this.loading,
+  });
+
+  final int total;
+  final int enabled;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.primary,
+            const Color(0xFF6D5BE8),
+            kBrandPurple.withValues(alpha: 0.95),
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: scheme.primary.withValues(alpha: 0.28),
+            blurRadius: 26,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.extension_rounded,
+                color: Colors.white, size: 24),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  loading ? '正在同步插件…' : '插件总览',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '$total',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 30,
+                        height: 1.0,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        '个插件',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.8),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  '$enabled',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    height: 1.1,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '已启用',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.8),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PluginCard extends StatelessWidget {
+  const _PluginCard({required this.plugin});
 
   final PluginInfo plugin;
 
@@ -163,42 +299,72 @@ class _PluginTile extends StatelessWidget {
   void _showDetail(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
       builder: (sheetContext) {
         final scheme = Theme.of(sheetContext).colorScheme;
         return SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(plugin.title,
+                Row(
+                  children: [
+                    _PluginAvatar(activated: plugin.activated, size: 52),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            plugin.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(sheetContext)
+                                .textTheme
+                                .titleLarge
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            plugin.id,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontFamily: 'monospace',
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (plugin.description.isNotEmpty)
+                  Text(
+                    plugin.description,
                     style: Theme.of(sheetContext)
                         .textTheme
-                        .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text(plugin.id,
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontFamily: 'monospace',
-                        color: scheme.onSurfaceVariant)),
-                const SizedBox(height: 12),
-                if (plugin.description.isNotEmpty)
-                  Text(plugin.description,
-                      style: Theme.of(sheetContext).textTheme.bodyMedium),
-                const SizedBox(height: 12),
+                        .bodyMedium
+                        ?.copyWith(height: 1.6),
+                  ),
+                const SizedBox(height: 16),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    Chip(label: Text('版本 ${plugin.version}')),
-                    if (plugin.author.isNotEmpty) Chip(label: Text(plugin.author)),
-                    Chip(label: Text(plugin.activated ? '已启用' : '已停用')),
+                    _MetaChip(text: 'v${plugin.version}'),
+                    if (plugin.author.isNotEmpty)
+                      _MetaChip(text: plugin.author),
+                    _MetaChip(
+                      text: plugin.activated ? '已启用' : '已停用',
+                      highlight: plugin.activated,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
                 Row(
                   children: [
                     Expanded(
@@ -207,7 +373,7 @@ class _PluginTile extends StatelessWidget {
                           Navigator.pop(sheetContext);
                           _reload(context);
                         },
-                        icon: const Icon(Icons.restart_alt),
+                        icon: const Icon(Icons.restart_alt_rounded),
                         label: const Text('重载'),
                       ),
                     ),
@@ -218,7 +384,7 @@ class _PluginTile extends StatelessWidget {
                           Navigator.pop(sheetContext);
                           _openSettings(context);
                         },
-                        icon: const Icon(Icons.tune),
+                        icon: const Icon(Icons.tune_rounded),
                         label: const Text('设置'),
                       ),
                     ),
@@ -238,42 +404,172 @@ class _PluginTile extends StatelessWidget {
     final busy = state.busy.contains(plugin.id);
     final scheme = Theme.of(context).colorScheme;
 
-    return ListTile(
-      onTap: () => _showDetail(context),
-      leading: CircleAvatar(
-        backgroundColor:
-            plugin.activated ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-        child: Icon(
-          Icons.extension,
-          color: plugin.activated ? scheme.onPrimaryContainer : scheme.outline,
-        ),
-      ),
-      title: Row(
-        children: [
-          Flexible(
-            child: Text(
-              plugin.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+    return Material(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => _showDetail(context),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 14, 8, 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
             ),
           ),
-          const SizedBox(width: 6),
-          Text(
-            plugin.version,
-            style: TextStyle(fontSize: 11, color: scheme.outline),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _PluginAvatar(activated: plugin.activated),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            plugin.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHighest
+                                .withValues(alpha: 0.8),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            plugin.version,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      plugin.description.isEmpty
+                          ? plugin.id
+                          : plugin.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              busy
+                  ? const Padding(
+                      padding: EdgeInsets.only(top: 10, right: 12),
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
+                    )
+                  : Transform.scale(
+                      scale: 0.82,
+                      child: Switch(
+                        value: plugin.activated,
+                        onChanged: (value) => _toggle(context, value),
+                      ),
+                    ),
+            ],
           ),
-        ],
+        ),
       ),
-      subtitle: Text(
-        plugin.description.isEmpty ? plugin.id : plugin.description,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+class _PluginAvatar extends StatelessWidget {
+  const _PluginAvatar({required this.activated, this.size = 46});
+
+  final bool activated;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(size * 0.32),
+        gradient: activated
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [kBrandCyan, Color(0xFF6366F1)],
+              )
+            : null,
+        color: activated
+            ? null
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.9),
+        boxShadow: activated
+            ? [
+                BoxShadow(
+                  color: kBrandIndigo.withValues(alpha: 0.30),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ]
+            : null,
       ),
-      trailing: busy
-          ? const SizedBox(
-              width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-          : Switch(value: plugin.activated, onChanged: (value) => _toggle(context, value)),
+      child: Icon(
+        Icons.extension_rounded,
+        size: size * 0.46,
+        color: activated ? Colors.white : scheme.outline,
+      ),
+    );
+  }
+}
+
+class _MetaChip extends StatelessWidget {
+  const _MetaChip({required this.text, this.highlight = false});
+
+  final String text;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      decoration: BoxDecoration(
+        color: highlight
+            ? scheme.primary.withValues(alpha: 0.14)
+            : scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: highlight ? scheme.primary : scheme.onSurfaceVariant,
+        ),
+      ),
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
@@ -5,7 +7,9 @@ import '../core/storage.dart';
 
 enum ConnectionStatus { idle, checking, connected }
 
-class AppState extends ChangeNotifier {
+enum LinkMode { primary, backup }
+
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState() {
     api = AstrBotApi();
   }
@@ -14,14 +18,34 @@ class AppState extends ChangeNotifier {
   final AppStorage storage = AppStorage();
 
   ConnectionStatus status = ConnectionStatus.idle;
-  String serverUrl = '';
+  String primaryUrl = '';
+  String backupUrl = '';
+  String activeUrl = '';
+  LinkMode linkMode = LinkMode.primary;
   String username = '';
   String? error;
   ThemeMode themeMode = ThemeMode.system;
 
+  int probeIntervalSec = 30;
+  bool probing = false;
+  bool? primaryReachable;
+  bool? backupReachable;
+  DateTime? lastProbeAt;
+
+  /// 线路切换后通知外部（如日志 SSE 需要重新连接新地址）。
+  VoidCallback? onActiveUrlChanged;
+
+  Timer? _probeTimer;
+  bool _resumed = true;
+  bool _disposed = false;
+
   bool get isConnected => status == ConnectionStatus.connected;
 
+  /// 当前实际使用的地址，供界面展示。
+  String get serverUrl => activeUrl.isNotEmpty ? activeUrl : primaryUrl;
+
   Future<void> init() async {
+    WidgetsBinding.instance.addObserver(this);
     status = ConnectionStatus.checking;
     notifyListeners();
 
@@ -32,33 +56,55 @@ class AppState extends ChangeNotifier {
       _ => ThemeMode.system,
     };
 
-    serverUrl = await storage.readServerUrl() ?? '';
+    primaryUrl = await storage.readPrimaryUrl() ??
+        await storage.readServerUrl() ??
+        '';
+    backupUrl = await storage.readBackupUrl() ?? '';
+    probeIntervalSec = (await storage.readProbeInterval()).clamp(5, 120);
     username = await storage.readUsername() ?? '';
     final token = await storage.readToken();
-    if (serverUrl.isEmpty || token == null || token.isEmpty) {
+    if (primaryUrl.isEmpty || token == null || token.isEmpty) {
       status = ConnectionStatus.idle;
       notifyListeners();
       return;
     }
 
-    api
-      ..baseUrl = serverUrl
-      ..token = token;
-    try {
-      await api.plugins();
-      status = ConnectionStatus.connected;
-    } on AuthExpiredException {
-      await storage.clearToken();
+    final candidates = <(String, LinkMode)>[
+      if (primaryUrl.isNotEmpty) (primaryUrl, LinkMode.primary),
+      if (backupUrl.isNotEmpty) (backupUrl, LinkMode.backup),
+    ];
+    for (final (url, mode) in candidates) {
+      api
+        ..baseUrl = url
+        ..token = token;
+      try {
+        await api.plugins(timeout: const Duration(seconds: 6));
+        activeUrl = url;
+        linkMode = mode;
+        status = ConnectionStatus.connected;
+        break;
+      } on AuthExpiredException {
+        await storage.clearToken();
+        status = ConnectionStatus.idle;
+        notifyListeners();
+        return;
+      } catch (_) {
+        // 尝试下一个候选地址
+      }
+    }
+    if (status != ConnectionStatus.connected) {
       status = ConnectionStatus.idle;
-    } catch (_) {
-      status = ConnectionStatus.idle;
-      error = '无法连接到上次的服务器，请检查网络后重试';
+      error = '无法连接到服务器，请检查网络后重试';
+    } else {
+      _syncProbeTimer();
+      unawaited(checkLinks());
     }
     notifyListeners();
   }
 
   Future<bool> login({
     required String serverUrl,
+    String backupUrl = '',
     required String username,
     required String password,
     String? totpCode,
@@ -67,44 +113,199 @@ class AppState extends ChangeNotifier {
     error = null;
     status = ConnectionStatus.checking;
     notifyListeners();
-    final normalized = AstrBotApi.normalizeBaseUrl(serverUrl);
-    api
-      ..baseUrl = normalized
-      ..token = '';
+
+    final primary = AstrBotApi.normalizeBaseUrl(serverUrl);
+    final backup = AstrBotApi.normalizeBaseUrl(backupUrl);
+    if (backup.isNotEmpty && AstrBotApi.isIPv6Literal(backup)) {
+      status = ConnectionStatus.idle;
+      error = '备用链接仅支持 IPv4，请填写 IPv4 地址或域名';
+      notifyListeners();
+      return false;
+    }
+    final candidates = <(String, LinkMode)>[
+      if (primary.isNotEmpty) (primary, LinkMode.primary),
+      if (backup.isNotEmpty && backup != primary) (backup, LinkMode.backup),
+    ];
+
+    String? token;
+    String? usedUrl;
+    LinkMode usedMode = LinkMode.primary;
+    ApiException? lastError;
+    for (final (url, mode) in candidates) {
+      api
+        ..baseUrl = url
+        ..token = '';
+      try {
+        token = await api.login(
+          username: username,
+          password: password,
+          totpCode: totpCode,
+          timeout: const Duration(seconds: 6),
+        );
+        usedUrl = url;
+        usedMode = mode;
+        break;
+      } on AuthExpiredException catch (e) {
+        // 凭据错误时不再尝试备用地址
+        lastError = e;
+        break;
+      } on ApiException catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (token == null || usedUrl == null) {
+      status = ConnectionStatus.idle;
+      error = lastError?.message ?? '无法连接到服务器';
+      notifyListeners();
+      return false;
+    }
+
+    primaryUrl = primary;
+    this.backupUrl = backup;
+    activeUrl = usedUrl;
+    linkMode = usedMode;
+    this.username = username.trim();
+    await storage.saveConnection(
+      serverUrl: primary,
+      backupUrl: backup,
+      username: this.username,
+      rememberPassword: rememberPassword,
+    );
+    await storage.saveToken(token);
+    await storage.savePassword(rememberPassword ? password : null);
+    status = ConnectionStatus.connected;
+    _syncProbeTimer();
+    unawaited(checkLinks());
+    notifyListeners();
+    return true;
+  }
+
+  /// 保存主/备链接，并按当前可达性决定是否切换线路。
+  /// 备用链接仅支持 IPv4，IPv6 字面量会被拒绝并返回错误提示。
+  Future<String?> updateLinks({
+    required String primary,
+    required String backup,
+  }) async {
+    final normalizedPrimary = AstrBotApi.normalizeBaseUrl(primary);
+    final normalizedBackup = AstrBotApi.normalizeBaseUrl(backup);
+    if (normalizedBackup.isNotEmpty &&
+        AstrBotApi.isIPv6Literal(normalizedBackup)) {
+      return '备用链接仅支持 IPv4，请填写 IPv4 地址或域名';
+    }
+    primaryUrl = normalizedPrimary;
+    backupUrl = normalizedBackup == normalizedPrimary ? '' : normalizedBackup;
+    await storage.saveLinks(primaryUrl: primaryUrl, backupUrl: backupUrl);
+    notifyListeners();
+    await checkLinks();
+    return null;
+  }
+
+  Future<void> setProbeInterval(int seconds) async {
+    probeIntervalSec = seconds.clamp(5, 120);
+    notifyListeners();
+    _restartProbeTimer();
+    _saveIntervalDebounced();
+  }
+
+  /// 拖拽中只更新显示值，松手后再重启定时器并持久化。
+  void previewProbeInterval(int seconds) {
+    final value = seconds.clamp(5, 120);
+    if (value == probeIntervalSec) return;
+    probeIntervalSec = value;
+    notifyListeners();
+  }
+
+  Timer? _saveTimer;
+
+  void _saveIntervalDebounced() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), () {
+      storage.saveProbeInterval(probeIntervalSec);
+    });
+  }
+
+  /// 探测主/备链接并按规则切换线路。主链接失败会快速重试一次，
+  /// 避免单次抖动就切走；主链接可用时不探测备用，每轮仅 1 个轻量请求。
+  Future<void> checkLinks({bool allowSwitch = true}) async {
+    if (probing || primaryUrl.isEmpty) return;
+    probing = true;
+    notifyListeners();
     try {
-      final token =
-          await api.login(username: username, password: password, totpCode: totpCode);
-      this.serverUrl = normalized;
-      this.username = username.trim();
-      await storage.saveConnection(
-        serverUrl: normalized,
-        username: this.username,
-        rememberPassword: rememberPassword,
-      );
-      await storage.saveToken(token);
-      await storage.savePassword(rememberPassword ? password : null);
-      status = ConnectionStatus.connected;
+      var primaryUp = await api.probe(primaryUrl);
+      if (!primaryUp) {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        primaryUp = await api.probe(primaryUrl);
+      }
+      bool? backupUp;
+      if (!primaryUp && backupUrl.isNotEmpty) {
+        backupUp = await api.probe(backupUrl);
+      }
+      primaryReachable = primaryUp;
+      backupReachable = backupUp;
+      lastProbeAt = DateTime.now();
+
+      if (allowSwitch && isConnected) {
+        if (primaryUp) {
+          if (activeUrl != primaryUrl) {
+            await _switchTo(primaryUrl, LinkMode.primary);
+          }
+        } else if (backupUp == true && activeUrl != backupUrl) {
+          await _switchTo(backupUrl, LinkMode.backup);
+        }
+      }
+    } finally {
+      probing = false;
       notifyListeners();
-      return true;
-    } on ApiException catch (e) {
-      error = e.message;
-      status = ConnectionStatus.idle;
-      notifyListeners();
-      return false;
-    } catch (e) {
-      error = '登录失败：$e';
-      status = ConnectionStatus.idle;
-      notifyListeners();
-      return false;
+    }
+  }
+
+  Future<void> _switchTo(String url, LinkMode mode) async {
+    api.baseUrl = url;
+    activeUrl = url;
+    linkMode = mode;
+    notifyListeners();
+    onActiveUrlChanged?.call();
+  }
+
+  void _syncProbeTimer() {
+    if (!isConnected || _disposed) {
+      _probeTimer?.cancel();
+      _probeTimer = null;
+      return;
+    }
+    _probeTimer ??= Timer.periodic(Duration(seconds: probeIntervalSec), (_) {
+      if (!_resumed || !isConnected || probing) return;
+      unawaited(checkLinks());
+    });
+  }
+
+  void _restartProbeTimer() {
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    _syncProbeTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    if (_resumed && isConnected) {
+      unawaited(checkLinks());
     }
   }
 
   Future<void> logout() async {
+    _probeTimer?.cancel();
+    _probeTimer = null;
     await storage.clearToken();
     await storage.savePassword(null);
     api.token = '';
+    activeUrl = '';
     status = ConnectionStatus.idle;
     error = null;
+    primaryReachable = null;
+    backupReachable = null;
+    lastProbeAt = null;
     notifyListeners();
   }
 
@@ -120,10 +321,23 @@ class AppState extends ChangeNotifier {
 
   void handleAuthExpired() {
     if (status == ConnectionStatus.connected) {
+      _probeTimer?.cancel();
+      _probeTimer = null;
       status = ConnectionStatus.idle;
       error = '登录已失效，请重新登录';
       storage.clearToken();
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _probeTimer?.cancel();
+    _probeTimer = null;
+    _saveTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    onActiveUrlChanged = null;
+    super.dispose();
   }
 }

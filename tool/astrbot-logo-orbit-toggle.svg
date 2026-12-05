@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="bg1" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1126"/>
+      <stop offset="55%" stop-color="#111B3A"/>
+      <stop offset="100%" stop-color="#191742"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="512" cy="512" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#818CF8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0B1126" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="orbitGrad" x1="180" y1="720" x2="844" y2="304" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="pillGrad" x1="272" y1="392" x2="752" y2="632" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="thumbGrad" x1="530" y1="416" x2="714" y2="608" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg1)"/>
+  <circle cx="512" cy="512" r="420" fill="url(#glow1)"/>
+
+  <!-- LAN concentric signal arcs -->
+  <path d="M712 228C756 248 788 280 808 324" stroke="#38BDF8" stroke-width="14" stroke-linecap="round" stroke-opacity="0.45"/>
+  <path d="M748 176C806 202 848 244 874 302" stroke="#38BDF8" stroke-width="14" stroke-linecap="round" stroke-opacity="0.22"/>
+
+  <!-- Back half of orbital ring -->
+  <path d="M212 642C168 574 268 446 444 368C620 290 800 282 844 350" stroke="url(#orbitGrad)" stroke-width="24" stroke-linecap="round" stroke-opacity="0.45"/>
+
+  <!-- Central Plugin Toggle Pill -->
+  <rect x="256" y="384" width="512" height="256" rx="128" fill="url(#pillGrad)" stroke="url(#orbitGrad)" stroke-width="18"/>
+
+  <!-- Telemetry Data Bars -->
+  <rect x="336" y="522" width="24" height="52" rx="12" fill="#38BDF8" fill-opacity="0.65"/>
+  <rect x="380" y="484" width="24" height="90" rx="12" fill="#38BDF8" fill-opacity="0.85"/>
+  <rect x="424" y="450" width="24" height="124" rx="12" fill="#38BDF8"/>
+
+  <!-- Active Toggle Knob -->
+  <circle cx="628" cy="512" r="96" fill="url(#thumbGrad)"/>
+  <circle cx="628" cy="512" r="94" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="4"/>
+
+  <!-- Four-point AstrBot Star inside Knob -->
+  <path d="M628 450C632 486 654 508 690 512C654 516 632 538 628 574C624 538 602 516 566 512C602 508 624 486 628 450Z" fill="#FFFFFF"/>
+
+  <!-- Front half of orbital ring -->
+  <path d="M844 350C888 418 788 546 612 624C436 702 256 710 212 642" stroke="url(#orbitGrad)" stroke-width="24" stroke-linecap="round"/>
+
+  <!-- LAN Endpoint Nodes on Orbit -->
+  <circle cx="212" cy="642" r="24" fill="#0B1126" stroke="#38BDF8" stroke-width="12"/>
+  <circle cx="844" cy="350" r="20" fill="#C084FC"/>
+</svg>

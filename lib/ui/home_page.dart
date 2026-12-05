@@ -17,6 +17,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  late final AppState _app;
   late final PluginsState _plugins;
   late final LogsState _logs;
   int _index = 0;
@@ -24,11 +25,24 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    final app = context.read<AppState>();
-    _plugins = PluginsState(app.api);
-    _logs = LogsState(app.api, onAuthExpired: app.handleAuthExpired);
+    _app = context.read<AppState>();
+    _plugins = PluginsState(_app.api);
+    _logs = LogsState(_app.api, onAuthExpired: _app.handleAuthExpired);
+    _app.onActiveUrlChanged = _onActiveUrlChanged;
     _loadPlugins();
     _logs.start();
+  }
+
+  /// 线路切换后，SSE 仍连着旧地址，需要先停旧流再启动新流。
+  void _onActiveUrlChanged() {
+    _restartLogs();
+  }
+
+  Future<void> _restartLogs() async {
+    await _logs.stop();
+    if (!mounted) return;
+    await _logs.start();
+    if (mounted) await _loadPlugins();
   }
 
   Future<void> _loadPlugins() async {
@@ -44,6 +58,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    context.read<AppState>().onActiveUrlChanged = null;
     _logs.stop();
     _logs.dispose();
     _plugins.dispose();
@@ -62,26 +77,105 @@ class _HomePageState extends State<HomePage> {
           index: _index,
           children: const [PluginsPage(), LogsPage(), SettingsPage()],
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: (value) => setState(() => _index = value),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.extension_outlined),
-              selectedIcon: Icon(Icons.extension),
-              label: '插件',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.article_outlined),
-              selectedIcon: Icon(Icons.article),
-              label: '日志',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: '设置',
-            ),
-          ],
+        bottomNavigationBar: _BottomBar(
+          index: _index,
+          onSelected: (value) => setState(() => _index = value),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomBar extends StatelessWidget {
+  const _BottomBar({required this.index, required this.onSelected});
+
+  final int index;
+  final ValueChanged<int> onSelected;
+
+  static const _items = [
+    (Icons.extension_outlined, Icons.extension_rounded, '插件'),
+    (Icons.article_outlined, Icons.article_rounded, '日志'),
+    (Icons.settings_outlined, Icons.settings_rounded, '设置'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(
+          top: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+          child: Row(
+            children: [
+              for (var i = 0; i < _items.length; i++)
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelected(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(15),
+                        gradient: i == index
+                            ? LinearGradient(
+                                colors: [
+                                  scheme.primary.withValues(alpha: 0.16),
+                                  const Color(0xFF6366F1)
+                                      .withValues(alpha: 0.14),
+                                ],
+                              )
+                            : null,
+                        border: Border.all(
+                          color: i == index
+                              ? scheme.primary.withValues(alpha: 0.35)
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            i == index ? _items[i].$2 : _items[i].$1,
+                            size: 22,
+                            color: i == index
+                                ? scheme.primary
+                                : (dark
+                                    ? scheme.onSurfaceVariant
+                                    : scheme.outline),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            _items[i].$3,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: i == index
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: i == index
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'http_client.dart' as http_factory;
+
 class ApiException implements Exception {
   ApiException(this.message, {this.statusCode});
 
@@ -58,7 +60,7 @@ class SseParser {
 }
 
 class AstrBotApi {
-  AstrBotApi({http.Client? client}) : _client = client ?? http.Client();
+  AstrBotApi({http.Client? client}) : _client = client ?? http_factory.createHttpClient();
 
   final http.Client _client;
   String baseUrl = '';
@@ -76,6 +78,23 @@ class AstrBotApi {
       value = value.substring(0, value.length - 1);
     }
     return value;
+  }
+
+  /// 备用链接仅支持 IPv4：拒绝 IPv6 字面量（含 [::1] 形式），
+  /// 避免在不通 IPv6 的网络里连接超时。
+  static bool isIPv6Literal(String raw) {
+    var host = raw.trim();
+    if (host.startsWith('http://') || host.startsWith('https://')) {
+      final parsed = Uri.tryParse(host);
+      if (parsed == null) return false;
+      host = parsed.host;
+    } else {
+      final slash = host.indexOf('/');
+      if (slash >= 0) host = host.substring(0, slash);
+      final colon = host.lastIndexOf(':');
+      if (colon > 0 && !host.startsWith('[')) host = host.substring(0, colon);
+    }
+    return host.contains(':') || host.contains('[');
   }
 
   Uri _uri(String path, [Map<String, String>? query]) =>
@@ -116,11 +135,11 @@ class AstrBotApi {
   }
 
   Future<Map<String, dynamic>> _get(String path,
-      [Map<String, String>? query]) async {
+      [Map<String, String>? query, Duration? timeout]) async {
     try {
       final response = await _client
           .get(_uri(path, query), headers: _headers)
-          .timeout(_timeout);
+          .timeout(timeout ?? _timeout);
       return _decode(response);
     } on TimeoutException {
       throw ApiException('连接超时，请检查地址与网络');
@@ -136,12 +155,14 @@ class AstrBotApi {
     String path, {
     Object? body,
     Map<String, String>? query,
+    Duration? timeout,
   }) async {
     try {
       final request = http.Request(method, _uri(path, query))
         ..headers.addAll(_headers);
       if (body != null) request.body = jsonEncode(body);
-      final streamed = await _client.send(request).timeout(_timeout);
+      final streamed =
+          await _client.send(request).timeout(timeout ?? _timeout);
       final response = await http.Response.fromStream(streamed);
       return _decode(response);
     } on TimeoutException {
@@ -157,6 +178,7 @@ class AstrBotApi {
     required String username,
     required String password,
     String? totpCode,
+    Duration? timeout,
   }) async {
     final body = <String, dynamic>{
       'username': username,
@@ -165,7 +187,7 @@ class AstrBotApi {
     if (totpCode != null && totpCode.trim().isNotEmpty) {
       body['totp_code'] = totpCode.trim();
     }
-    final data = await _send('POST', '/auth/login', body: body);
+    final data = await _send('POST', '/auth/login', body: body, timeout: timeout);
     final value = data['token'];
     if (value is! String || value.isEmpty) {
       throw ApiException('登录响应缺少 token');
@@ -174,8 +196,8 @@ class AstrBotApi {
     return value;
   }
 
-  Future<List<Map<String, dynamic>>> plugins() async {
-    final data = await _get('/plugins');
+  Future<List<Map<String, dynamic>>> plugins({Duration? timeout}) async {
+    final data = await _get('/plugins', null, timeout);
     final raw = data['value'];
     if (raw is List) {
       return raw.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
@@ -204,6 +226,23 @@ class AstrBotApi {
       'config': config,
     });
     return (data['message'] ?? '保存成功').toString();
+  }
+
+  /// 轻量健康探测：访问未鉴权的 setup-status，只关心能否收到 HTTP 响应。
+  /// 使用独立的短超时，避免与业务请求共用 15s 造成探测卡顿。
+  Future<bool> probe(String baseUrl,
+      {Duration timeout = const Duration(seconds: 3)}) async {
+    final normalized = normalizeBaseUrl(baseUrl);
+    if (normalized.isEmpty) return false;
+    try {
+      final response = await _client
+          .get(Uri.parse('$normalized/api/v1/auth/setup-status'),
+              headers: const {'Accept': 'application/json'})
+          .timeout(timeout);
+      return response.statusCode < 500;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<List<Map<String, dynamic>>> logHistory() async {
