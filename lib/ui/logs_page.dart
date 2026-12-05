@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../state/logs_state.dart';
 import 'widgets/brand.dart';
+import 'widgets/link_status.dart';
 
 class LogsPage extends StatefulWidget {
   const LogsPage({super.key});
@@ -49,7 +50,14 @@ class _LogsPageState extends State<LogsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('日志'),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('日志'),
+            SizedBox(width: 10),
+            LinkStatusChip(),
+          ],
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 4),
@@ -126,7 +134,11 @@ class _LogsPageState extends State<LogsPage> {
                   ),
                 Padding(
                   padding: const EdgeInsets.only(left: 4),
-                  child: Center(child: _LiveBadge(status: state.liveStatus)),
+                  child: Center(
+                    child: _LiveBadge(
+                      status: state.backfilling ? 'backfilling' : state.liveStatus,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -235,6 +247,7 @@ class _LiveBadge extends StatelessWidget {
     final (color, label) = switch (status) {
       'connected' => (const Color(0xFF22C55E), '实时'),
       'reconnecting' => (const Color(0xFFF59E0B), '重连中'),
+      'backfilling' => (const Color(0xFF3B82F6), '轮询补齐'),
       _ => (const Color(0xFF94A3B8), '离线'),
     };
     return Container(

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/theme.dart';
 import '../state/app_state.dart';
 import 'widgets/brand.dart';
+import 'widgets/link_status.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -14,7 +15,16 @@ class SettingsPage extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AppBar(
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('设置'),
+            SizedBox(width: 10),
+            LinkStatusChip(),
+          ],
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
@@ -62,7 +72,7 @@ class SettingsPage extends StatelessWidget {
                 const _Tile(
                   icon: Icons.info_outline_rounded,
                   title: 'AstrBot 控制台',
-                  subtitle: 'v1.0.6 · 基于 AstrBot v4 /api/v1',
+                  subtitle: 'v1.0.7 · 基于 AstrBot v4 /api/v1',
                 ),
                 Divider(
                   height: 1,
@@ -260,7 +270,6 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final usingBackup = app.linkMode == LinkMode.backup;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -317,37 +326,6 @@ class _ProfileCard extends StatelessWidget {
                       ),
                     ),
                   ],
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF6EE7A0),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  app.activeScope.isEmpty
-                      ? '在线'
-                      : '${app.activeScope} · ${usingBackup ? '备用' : '主线路'}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
                 ),
               ],
             ),

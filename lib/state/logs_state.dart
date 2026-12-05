@@ -31,7 +31,17 @@ class LogsState extends ChangeNotifier {
   Completer<void>? _streamDone;
   bool _gotEvent = false;
 
+  /// 外网经 Cloudflare 等代理时 SSE 可能被整体缓冲而长时间无数据，
+  /// 用静默计时器兜底：超时则改用历史接口增量补齐。
+  Timer? _silenceTimer;
+  bool _watchdogFilling = false;
+  static const _silenceThreshold = Duration(seconds: 20);
+  DateTime _lastLiveAt = DateTime.now();
+
   bool get isRunning => _running;
+
+  /// 正在通过历史接口补齐（说明当前 SSE 可能被代理缓冲）。
+  bool get backfilling => _watchdogFilling;
 
   List<LogEntry> get filtered {
     return _entries.where((e) => e.matches(query, levelFilter)).toList();
@@ -44,17 +54,71 @@ class LogsState extends ChangeNotifier {
     _running = true;
     await loadHistory();
     if (!_running) return;
+    _lastLiveAt = DateTime.now();
+    _startWatchdog();
     unawaited(_connectLoop());
   }
 
   Future<void> stop() async {
     _running = false;
+    _silenceTimer?.cancel();
+    _silenceTimer = null;
     final done = _streamDone;
     if (done != null && !done.isCompleted) done.complete();
     await _subscription?.cancel();
     _subscription = null;
     liveStatus = 'idle';
     notifyListeners();
+  }
+
+  /// 每 10s 检查一次：已连上但超过阈值没有任何事件，就判定流被代理缓冲/半死。
+  void _startWatchdog() {
+    _silenceTimer?.cancel();
+    _silenceTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!_running || liveStatus != 'connected') return;
+      if (_watchdogFilling) return;
+      final silentFor = DateTime.now().difference(_lastLiveAt);
+      if (silentFor >= _silenceThreshold) {
+        unawaited(_backfillFromHistory());
+      }
+    });
+  }
+
+  /// 用历史接口补一批新日志；配合 SSE 未收到数据时使用，按 key 去重。
+  Future<void> _backfillFromHistory() async {
+    _watchdogFilling = true;
+    notifyListeners();
+    try {
+      final raw = await _api.logHistory();
+      final entries = raw.map(LogEntry.fromJson).toList();
+      var added = 0;
+      for (final entry in entries) {
+        final key = _keyOf(entry);
+        if (_seen.contains(key)) continue;
+        _remember(key);
+        _entries.add(entry);
+        added++;
+      }
+      if (added > 0) {
+        _entries.sort((a, b) => a.time.compareTo(b.time));
+        while (_entries.length > _maxEntries) {
+          final removed = _entries.removeAt(0);
+          final removedKey = _keyOf(removed);
+          if (_seen.remove(removedKey)) _seenOrder.remove(removedKey);
+        }
+        notifyListeners();
+      }
+    } on AuthExpiredException {
+      onAuthExpired?.call();
+      _running = false;
+    } catch (_) {
+      // 兜底失败不影响主流程，等下一轮静默再试
+    } finally {
+      // 无论是否有新增都刷新计时，避免静默期间每 10s 就请求一次历史。
+      _lastLiveAt = DateTime.now();
+      _watchdogFilling = false;
+      notifyListeners();
+    }
   }
 
   Future<void> loadHistory() async {
@@ -91,6 +155,7 @@ class LogsState extends ChangeNotifier {
       try {
         liveStatus = 'connected';
         liveError = null;
+        _lastLiveAt = DateTime.now();
         notifyListeners();
         await _listenOnce();
         if (_gotEvent) {
@@ -122,6 +187,7 @@ class LogsState extends ChangeNotifier {
       (payload) {
         if (!_running) return;
         _gotEvent = true;
+        _lastLiveAt = DateTime.now();
         _lastEventId = payload['event_id']?.toString() ?? _lastEventId;
         _append(LogEntry.fromJson(payload));
       },
@@ -188,6 +254,8 @@ class LogsState extends ChangeNotifier {
   @override
   void dispose() {
     _running = false;
+    _silenceTimer?.cancel();
+    _silenceTimer = null;
     final done = _streamDone;
     if (done != null && !done.isCompleted) done.complete();
     _subscription?.cancel();

@@ -260,10 +260,13 @@ class AstrBotApi {
         ..._headers,
         'Accept': 'text/event-stream',
         'Cache-Control': 'no-cache',
+        // 代理层（Cloudflare 等）若对 SSE 做 gzip/Brotli 会积攒缓冲甚至收不到数据，
+        // 强制要求不压缩，保证事件逐条到达。
+        'Accept-Encoding': 'identity',
+        'Connection': 'keep-alive',
+        if (lastEventId != null && lastEventId.isNotEmpty)
+          'Last-Event-ID': lastEventId,
       });
-    if (lastEventId != null && lastEventId.isNotEmpty) {
-      request.headers['Last-Event-ID'] = lastEventId;
-    }
     final streamed = await _client.send(request);
     if (streamed.statusCode == 401) {
       throw AuthExpiredException();

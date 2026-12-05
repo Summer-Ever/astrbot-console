@@ -32,6 +32,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool? backupReachable;
   DateTime? lastProbeAt;
 
+  /// 主链接（内网）3 秒无响应即回落，备用链接（外网）给 10 秒。
+  static const primaryTimeout = Duration(seconds: 3);
+  static const backupTimeout = Duration(seconds: 10);
+
   /// 线路切换后通知外部（如日志 SSE 需要重新连接新地址）。
   VoidCallback? onActiveUrlChanged;
 
@@ -107,7 +111,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         ..baseUrl = url
         ..token = token;
       try {
-        await api.plugins(timeout: const Duration(seconds: 6));
+        await api.plugins(
+          timeout: mode == LinkMode.primary ? primaryTimeout : backupTimeout,
+        );
         activeUrl = url;
         linkMode = mode;
         status = ConnectionStatus.connected;
@@ -169,7 +175,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           username: username,
           password: password,
           totpCode: totpCode,
-          timeout: const Duration(seconds: 6),
+          timeout: mode == LinkMode.primary ? primaryTimeout : backupTimeout,
         );
         usedUrl = url;
         usedMode = mode;
@@ -254,21 +260,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  /// 探测主/备链接并按规则切换线路。主链接失败会快速重试一次，
-  /// 避免单次抖动就切走；主链接可用时不探测备用，每轮仅 1 个轻量请求。
+  /// 探测主/备链接并按规则切换线路：
+  /// 主链接 3 秒超时即视为不可用，随后给备用链接 10 秒；
+  /// 主链接可用时不探测备用，每轮通常只有 1 个轻量请求。
   Future<void> checkLinks({bool allowSwitch = true}) async {
     if (probing || primaryUrl.isEmpty) return;
     probing = true;
     notifyListeners();
     try {
-      var primaryUp = await api.probe(primaryUrl);
-      if (!primaryUp) {
-        await Future<void>.delayed(const Duration(milliseconds: 1200));
-        primaryUp = await api.probe(primaryUrl);
-      }
+      final primaryUp = await api.probe(primaryUrl, timeout: primaryTimeout);
       bool? backupUp;
       if (!primaryUp && backupUrl.isNotEmpty) {
-        backupUp = await api.probe(backupUrl);
+        backupUp = await api.probe(backupUrl, timeout: backupTimeout);
       }
       primaryReachable = primaryUp;
       backupReachable = backupUp;
