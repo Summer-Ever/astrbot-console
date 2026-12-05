@@ -12,6 +12,8 @@ enum LinkMode { primary, backup }
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState() {
     api = AstrBotApi();
+    // 业务请求传输失败时立即探测并切到可用线路，成功后由 API 自动重试一次。
+    api.onConnectionLost = _recoverForRetry;
   }
 
   late final AstrBotApi api;
@@ -298,6 +300,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     linkMode = mode;
     notifyListeners();
     onActiveUrlChanged?.call();
+  }
+
+  /// 请求传输失败后的立即恢复：找到可用线路并切换，返回是否可重试。
+  /// 仅在已连接且有备用线路时启用，避免登录/初始化阶段递归。
+  Future<bool> _recoverForRetry() async {
+    if (!isConnected || backupUrl.isEmpty) return false;
+    if (probing) return false;
+    probing = true;
+    notifyListeners();
+    try {
+      final primaryUp = await api.probe(primaryUrl, timeout: primaryTimeout);
+      primaryReachable = primaryUp;
+      lastProbeAt = DateTime.now();
+      if (primaryUp) {
+        if (activeUrl != primaryUrl) {
+          await _switchTo(primaryUrl, LinkMode.primary);
+        }
+        return true;
+      }
+      final backupUp = await api.probe(backupUrl, timeout: backupTimeout);
+      backupReachable = backupUp;
+      lastProbeAt = DateTime.now();
+      if (backupUp) {
+        if (activeUrl != backupUrl) {
+          await _switchTo(backupUrl, LinkMode.backup);
+        }
+        return true;
+      }
+      return false;
+    } finally {
+      probing = false;
+      notifyListeners();
+    }
   }
 
   void _syncProbeTimer() {

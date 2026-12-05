@@ -66,6 +66,10 @@ class AstrBotApi {
   String baseUrl = '';
   String token = '';
 
+  /// 传输层失败（超时、连接被关闭等）时回调，返回 true 表示已切到可用线路，
+  /// 随后会自动重试一次；HTTP 业务错误不会触发。
+  Future<bool> Function()? onConnectionLost;
+
   static const _timeout = Duration(seconds: 15);
 
   static String normalizeBaseUrl(String raw) {
@@ -134,18 +138,51 @@ class AstrBotApi {
     return normalized;
   }
 
+  /// 传输层失败时尝试让上层切换线路；切换成功则返回 true，可重试一次。
+  Future<bool> _tryFailover() async {
+    final hook = onConnectionLost;
+    if (hook == null) return false;
+    try {
+      return await hook();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> _get(String path,
       [Map<String, String>? query, Duration? timeout]) async {
+    Future<http.Response> attempt() => _client
+        .get(_uri(path, query), headers: _headers)
+        .timeout(timeout ?? _timeout);
     try {
-      final response = await _client
-          .get(_uri(path, query), headers: _headers)
-          .timeout(timeout ?? _timeout);
-      return _decode(response);
-    } on TimeoutException {
-      throw ApiException('连接超时，请检查地址与网络');
+      return _decode(await attempt());
+    } on AuthExpiredException {
+      rethrow;
     } on ApiException {
       rethrow;
+    } on TimeoutException {
+      if (await _tryFailover()) {
+        try {
+          return _decode(await attempt());
+        } on TimeoutException {
+          throw ApiException('连接超时，请检查地址与网络');
+        } catch (e) {
+          if (e is ApiException) rethrow;
+          throw ApiException('无法连接服务器：$e');
+        }
+      }
+      throw ApiException('连接超时，请检查地址与网络');
     } catch (e) {
+      if (await _tryFailover()) {
+        try {
+          return _decode(await attempt());
+        } on TimeoutException {
+          throw ApiException('连接超时，请检查地址与网络');
+        } catch (e2) {
+          if (e2 is ApiException) rethrow;
+          throw ApiException('无法连接服务器：$e2');
+        }
+      }
       throw ApiException('无法连接服务器：$e');
     }
   }
@@ -157,19 +194,44 @@ class AstrBotApi {
     Map<String, String>? query,
     Duration? timeout,
   }) async {
-    try {
+    Future<http.Response> attempt() async {
       final request = http.Request(method, _uri(path, query))
         ..headers.addAll(_headers);
       if (body != null) request.body = jsonEncode(body);
       final streamed =
           await _client.send(request).timeout(timeout ?? _timeout);
-      final response = await http.Response.fromStream(streamed);
-      return _decode(response);
-    } on TimeoutException {
-      throw ApiException('连接超时，请检查地址与网络');
+      return http.Response.fromStream(streamed);
+    }
+
+    try {
+      return _decode(await attempt());
+    } on AuthExpiredException {
+      rethrow;
     } on ApiException {
       rethrow;
+    } on TimeoutException {
+      if (await _tryFailover()) {
+        try {
+          return _decode(await attempt());
+        } on TimeoutException {
+          throw ApiException('连接超时，请检查地址与网络');
+        } catch (e) {
+          if (e is ApiException) rethrow;
+          throw ApiException('无法连接服务器：$e');
+        }
+      }
+      throw ApiException('连接超时，请检查地址与网络');
     } catch (e) {
+      if (await _tryFailover()) {
+        try {
+          return _decode(await attempt());
+        } on TimeoutException {
+          throw ApiException('连接超时，请检查地址与网络');
+        } catch (e2) {
+          if (e2 is ApiException) rethrow;
+          throw ApiException('无法连接服务器：$e2');
+        }
+      }
       throw ApiException('无法连接服务器：$e');
     }
   }
@@ -255,19 +317,35 @@ class AstrBotApi {
   }
 
   Stream<Map<String, dynamic>> liveLogs({String? lastEventId}) async* {
-    final request = http.Request('GET', _uri('/logs/live'))
-      ..headers.addAll({
-        ..._headers,
-        'Accept': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        // 代理层（Cloudflare 等）若对 SSE 做 gzip/Brotli 会积攒缓冲甚至收不到数据，
-        // 强制要求不压缩，保证事件逐条到达。
-        'Accept-Encoding': 'identity',
-        'Connection': 'keep-alive',
-        if (lastEventId != null && lastEventId.isNotEmpty)
-          'Last-Event-ID': lastEventId,
-      });
-    final streamed = await _client.send(request);
+    Future<http.StreamedResponse> connect() {
+      final request = http.Request('GET', _uri('/logs/live'))
+        ..headers.addAll({
+          ..._headers,
+          'Accept': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          // 代理层（Cloudflare 等）若对 SSE 做 gzip/Brotli 会积攒缓冲甚至收不到数据，
+          // 强制要求不压缩，保证事件逐条到达。
+          'Accept-Encoding': 'identity',
+          'Connection': 'keep-alive',
+          if (lastEventId != null && lastEventId.isNotEmpty)
+            'Last-Event-ID': lastEventId,
+        });
+      return _client.send(request);
+    }
+
+    http.StreamedResponse streamed;
+    try {
+      streamed = await connect();
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      // 流的连接阶段失败时也尝试切换线路并重连一次。
+      if (await _tryFailover()) {
+        streamed = await connect();
+      } else {
+        throw ApiException('日志流连接失败：$e');
+      }
+    }
     if (streamed.statusCode == 401) {
       throw AuthExpiredException();
     }
